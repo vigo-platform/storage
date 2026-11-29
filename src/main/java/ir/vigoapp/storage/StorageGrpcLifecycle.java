@@ -80,6 +80,12 @@ class StorageGrpcLifecycle implements SmartLifecycle, HealthIndicator {
     @Override
     public void stop(Runnable callback) { try { stop(); } finally { callback.run(); } }
 
+    /** Actual bound port; useful when the configured port is 0 (ephemeral) in tests. */
+    int port() {
+        Server current = server;
+        return current == null ? -1 : current.getPort();
+    }
+
     @Override
     public boolean isRunning() { return server != null && !server.isShutdown(); }
 
