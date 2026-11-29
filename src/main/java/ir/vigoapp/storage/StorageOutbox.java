@@ -21,14 +21,14 @@ class StorageOutbox {
         this.db=db;this.tx=tx;this.kafka=kafka;this.meters=meters;
         meters.gauge("storage.outbox.pending",pending);meters.gauge("storage.outbox.oldest.seconds",oldest);meters.gauge("storage.outbox.retries",retries);
     }
-    void append(StoredFile file,String type,Map<String,Object> data,long aggregateVersion) {
+    void append(UUID aggregateId,String type,Map<String,Object> data,long aggregateVersion) {
         if(!org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())throw new IllegalStateException("Outbox requires metadata transaction");
         UUID eventId=UUID.randomUUID();
         var event=new LinkedHashMap<String,Object>();event.put("event_id",eventId.toString());event.put("event_type",type);
         event.put("event_version",1);event.put("occurred_at",Instant.now().toString());event.put("producer","storage-service");
-        event.put("aggregate_id",file.id.toString());event.put("aggregate_version",aggregateVersion);event.put("data",data);
+        event.put("aggregate_id",aggregateId.toString());event.put("aggregate_version",aggregateVersion);event.put("data",data);
         try {
-            db.update("insert into outbox(event_id,aggregate_id,aggregate_version,event_type,payload) values(?,?,?,?,?)",eventId,file.id,aggregateVersion,type,JSON.writeValueAsBytes(event));
+            db.update("insert into outbox(event_id,aggregate_id,aggregate_version,event_type,payload) values(?,?,?,?,?)",eventId,aggregateId,aggregateVersion,type,JSON.writeValueAsBytes(event));
         } catch(java.io.IOException e){throw new IllegalStateException("Event serialization failed",e);}
     }
     @Scheduled(fixedDelayString="${storage.outbox-delay-ms:1000}")

@@ -1,4 +1,6 @@
 server:
+  # No public API is served here. The HTTP port exists only because Spring Boot
+  # needs one; every request on it is denied by SecurityConfiguration.
   port: 8082
   error:
     include-message: never
@@ -16,23 +18,9 @@ spring:
       ddl-auto: validate
   flyway:
     enabled: true
-  servlet:
-    multipart:
-      max-file-size: 20MB
-      max-request-size: 21MB
-      file-size-threshold: 0
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
-    consumer:
-      group-id: storage-subscriptions-v1
-      enable-auto-commit: false
-      auto-offset-reset: earliest
-      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
-      properties:
-        max.poll.interval.ms: 300000
-    listener:
-      ack-mode: manual_immediate
+    # Events only; Storage no longer consumes business events.
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
@@ -46,8 +34,12 @@ storage:
   # filesystem (default, development/tests) or s3 (ParsPack-compatible object storage).
   backend: ${STORAGE_BACKEND:filesystem}
   root: ${STORAGE_FS_ROOT:/var/lib/vigo/storage}
-  # Temporary private-download URL lifetime. Keep it short; 5-10 minutes is typical.
-  presign-ttl: ${STORAGE_PRESIGN_TTL:PT10M}
+  # Base for stable PUBLIC links; the caller joins the file id to this value.
+  public-base-url: ${STORAGE_PUBLIC_BASE_URL:}
+  # Lifetime of a temporary private-download capability.
+  presign-ttl: ${STORAGE_PRESIGN_TTL:PT15M}
+  # Hard ceiling; a caller asking for more is clamped, never rejected.
+  presign-max-ttl: ${STORAGE_PRESIGN_MAX_TTL:PT1H}
   s3:
     endpoint: ${STORAGE_S3_ENDPOINT:}
     region: ${STORAGE_S3_REGION:us-east-1}
@@ -56,14 +48,16 @@ storage:
     secret-key: ${STORAGE_S3_SECRET_KEY:}
     # Path-style is required by most S3-compatible providers, including ParsPack.
     path-style: ${STORAGE_S3_PATH_STYLE:true}
-  auth:
-    jwks-uri: ${AUTH_JWKS_URI}
-    issuer: ${JWT_ISSUER}
-    audience: ${JWT_AUDIENCE}
-  user:
-    base-url: ${STORAGE_USER_BASE_URL}
-    allow-http: ${STORAGE_USER_ALLOW_HTTP:false}
   outbox-delay-ms: ${STORAGE_OUTBOX_DELAY_MS:1000}
+  grpc:
+    # Internal-only listener. Never publish this port on a public interface.
+    port: ${STORAGE_GRPC_PORT:9090}
+    bind-address: ${STORAGE_GRPC_BIND_ADDRESS:127.0.0.1}
+    dev-plaintext-enabled: ${STORAGE_GRPC_DEV_PLAINTEXT:false}
+    caller-identity: ${STORAGE_GRPC_CALLER_IDENTITY:}
+    certificate: ${STORAGE_GRPC_TLS_CERTIFICATE:}
+    private-key: ${STORAGE_GRPC_TLS_PRIVATE_KEY:}
+    trust-certificate: ${STORAGE_GRPC_TLS_TRUST_CERTIFICATE:}
 management:
   server:
     port: 9082
@@ -79,7 +73,7 @@ management:
         enabled: true
       group:
         readiness:
-          include: readinessState,db,diskSpace,kafka,storage
+          include: readinessState,db,diskSpace,kafka,storage,storageGrpc
   health:
     diskspace:
       path: ${STORAGE_FS_ROOT:/var/lib/vigo/storage}

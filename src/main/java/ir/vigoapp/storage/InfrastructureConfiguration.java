@@ -15,15 +15,7 @@ import org.springframework.util.backoff.FixedBackOff;
 @Configuration
 class InfrastructureConfiguration {
     @Bean TransactionTemplate transactionTemplate(PlatformTransactionManager manager){return new TransactionTemplate(manager);}
-    @Bean ConcurrentKafkaListenerContainerFactory<String,byte[]> kafkaListenerContainerFactory(
-        ConsumerFactory<String,byte[]> consumers,KafkaTemplate<String,byte[]> kafka) {
-        var factory=new ConcurrentKafkaListenerContainerFactory<String,byte[]>();factory.setConsumerFactory(consumers);
-        factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL_IMMEDIATE);
-        var errors=new DefaultErrorHandler((record,exception)->publishDlq(kafka,record),new FixedBackOff(1000L,3L));
-        errors.setCommitRecovered(true);errors.setAckAfterHandle(true);
-        errors.setResetStateOnRecoveryFailure(true);factory.setCommonErrorHandler(errors);
-        return factory;
-    }
+    // Retained only if a future consumer needs it; Storage currently publishes only.
     static void publishDlq(KafkaTemplate<String,byte[]> kafka,org.apache.kafka.clients.consumer.ConsumerRecord<?,?> record) {
         // Do not deserialize/re-serialize the payload. Headers and original binary evidence are retained.
         var headers=new RecordHeaders(record.headers().toArray());
