@@ -104,4 +104,14 @@ final class FileSystemBlobStore implements BlobStore {
 
     public void delete(String key, Visibility visibility) throws IOException { Files.deleteIfExists(resolve(objects, key)); }
     public String backend() { return "filesystem"; }
+
+    /** Ready when the root is writable and the promoted-object directory exists. */
+    public boolean isReady() {
+        try {
+            checkAncestors(root);
+            return Files.isDirectory(root) && Files.isWritable(root) && Files.isDirectory(objects);
+        } catch (IOException e) {
+            return false;
+        }
+    }
 }

@@ -169,6 +169,19 @@ final class S3BlobStore implements BlobStore {
 
     public String backend() { return "s3"; }
 
+    /**
+     * Ready when the local staging directory exists and is writable. Objects are
+     * stored remotely, so there is no local objects directory to require; doing so
+     * reported a working S3 deployment as down.
+     */
+    public boolean isReady() {
+        try {
+            return Files.isDirectory(stageDir) && Files.isWritable(stageDir);
+        } catch (SecurityException e) {
+            return false;
+        }
+    }
+
     /** Diagnostics only: identifies the configured bucket without exposing credentials. */
     String describe() { return "s3:" + bucket + "@" + (pathStyle ? "path-style " : "virtual-host ") + Instant.now(); }
 }

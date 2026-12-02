@@ -49,5 +49,15 @@ interface BlobStore {
     /** Identifier persisted with metadata so reads go back to the writing backend. */
     String backend();
 
+    /**
+     * Whether this backend can serve requests right now.
+     *
+     * <p>Readiness is deliberately defined by the adapter, not by the health check:
+     * the filesystem adapter needs its objects directory, while the S3 adapter only
+     * keeps a local staging directory and stores objects remotely. A shared check
+     * that assumes one layout reports a healthy backend as down.
+     */
+    boolean isReady();
+
     record Staged(String key, Path path, long size, String sha256) {}
 }
