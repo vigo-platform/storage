@@ -14,8 +14,15 @@ import org.springframework.context.SmartLifecycle;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
-/** Starts the internal Storage gRPC server and exposes its state as a health signal. */
-@Component
+/**
+ * Starts the internal Storage gRPC server and exposes its state as a health signal.
+ *
+ * <p>The bean name is explicit because Spring Boot derives the health contributor
+ * name from it; the readiness group in application.yaml includes {@code storageGrpc}.
+ * Relying on the default name ({@code storageGrpcLifecycle}) made the context fail
+ * to start with "Health contributor 'storageGrpc' ... does not exist".
+ */
+@Component("storageGrpc")
 class StorageGrpcLifecycle implements SmartLifecycle, HealthIndicator {
     private final StorageGrpcEndpoint endpoint;
     private final Environment env;
