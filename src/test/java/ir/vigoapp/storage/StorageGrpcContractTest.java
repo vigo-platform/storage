@@ -152,6 +152,55 @@ class StorageGrpcContractTest {
         assertThat(out.toString(StandardCharsets.UTF_8)).isEqualTo("workout program");
     }
 
+
+    @Test
+    void athleteProgramUploadPersistsVisibilityPurposeAndFullMetadata() {
+        var response = upload(FileVisibility.FILE_VISIBILITY_PRIVATE, FilePurpose.ATHLETE_PROGRAM,
+                "program.txt", "week 1 workout");
+        var metadata = client.getFileMetadata(GetFileMetadataRequest.newBuilder()
+                .setFileId(response.getFile().getFileId()).build()).getFile();
+
+        assertThat(metadata.getVisibility()).isEqualTo(FileVisibility.FILE_VISIBILITY_PRIVATE);
+        assertThat(metadata.getPurpose()).isEqualTo(FilePurpose.ATHLETE_PROGRAM);
+        assertThat(metadata.getStatus()).isEqualTo(FileStatus.FILE_STATUS_ACTIVE);
+        assertThat(metadata.getOwnerUserId()).isEqualTo(OWNER);
+        assertThat(metadata.getOriginalFilename()).isEqualTo("program.txt");
+        // The validator reports text as UTF-8 explicitly.
+        assertThat(metadata.getContentType()).startsWith("text/plain");
+        assertThat(metadata.getSizeBytes()).isEqualTo("week 1 workout".length());
+        assertThat(metadata.getChecksumSha256()).hasSize(64);
+        assertThat(metadata.getCreatedAt()).isNotBlank();
+        assertThat(metadata.getUpdatedAt()).isNotBlank();
+        assertThat(metadata.hasPublicUrl()).isFalse();
+        // The file id is stable and reusable across calls.
+        assertThat(client.getFileMetadata(GetFileMetadataRequest.newBuilder()
+                .setFileId(metadata.getFileId()).build()).getFile().getFileId()).isEqualTo(metadata.getFileId());
+    }
+
+    @Test
+    void temporaryUrlOnFilesystemBackendIsReportedAsUnimplemented() {
+        var response = upload(FileVisibility.FILE_VISIBILITY_PRIVATE, FilePurpose.ATHLETE_PROGRAM,
+                "program.txt", "content");
+        // The filesystem adapter cannot sign URLs; the caller must use DownloadFile.
+        assertThatThrownBy(() -> client.createPrivateDownloadUrl(CreatePrivateDownloadUrlRequest.newBuilder()
+                .setFileId(response.getFile().getFileId()).build()))
+                .isInstanceOfSatisfying(io.grpc.StatusRuntimeException.class,
+                        e -> assertThat(e.getStatus().getCode()).isEqualTo(Status.Code.UNIMPLEMENTED));
+    }
+
+    @Test
+    void privateFileNeverExposesAStableUrlThroughAnyRpc() {
+        var response = upload(FileVisibility.FILE_VISIBILITY_PRIVATE, FilePurpose.ATHLETE_PROGRAM,
+                "program.txt", "content");
+        String fileId = response.getFile().getFileId();
+        assertThat(response.getFile().hasPublicUrl()).isFalse();
+        assertThat(client.getFileMetadata(GetFileMetadataRequest.newBuilder().setFileId(fileId).build())
+                .getFile().hasPublicUrl()).isFalse();
+        assertThatThrownBy(() -> client.getPublicUrl(GetPublicUrlRequest.newBuilder().setFileId(fileId).build()))
+                .isInstanceOfSatisfying(io.grpc.StatusRuntimeException.class,
+                        e -> assertThat(e.getStatus().getCode()).isEqualTo(Status.Code.FAILED_PRECONDITION));
+    }
+
     @Test
     void metadataIsReadableByIdAndUnknownIdsAreNotFound() {
         var response = upload(FileVisibility.FILE_VISIBILITY_PRIVATE, FilePurpose.INTERNAL_DOCUMENT,
