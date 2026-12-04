@@ -8,6 +8,10 @@
       default. Credentials for this server id come from the local Maven settings. -->
  <repositories>
   <repository>
+   <id>central</id>
+   <url>https://repo.maven.apache.org/maven2</url>
+  </repository>
+  <repository>
    <id>github-vigo-contracts</id>
    <url>https://maven.pkg.github.com/vigo-platform/api-contracts</url>
   </repository>

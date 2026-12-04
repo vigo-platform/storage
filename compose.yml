@@ -3,8 +3,7 @@ services:
     build:
       context: .
       secrets:
-        - maven_username
-        - maven_token
+        - maven_settings
     image: vigo/storage:local
     restart: unless-stopped
     user: "10001:10001"
@@ -55,7 +54,5 @@ volumes:
   storage_data:
     name: ${STORAGE_VOLUME_NAME:-vigo-storage-data}
 secrets:
-  maven_username:
-    environment: MAVEN_USERNAME
-  maven_token:
-    environment: MAVEN_TOKEN
+  maven_settings:
+    file: ${MAVEN_SETTINGS_FILE:-${HOME}/.m2/settings.xml}
