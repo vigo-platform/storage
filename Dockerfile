@@ -1,10 +1,14 @@
+# syntax=docker/dockerfile:1
 FROM eclipse-temurin:21-jdk-jammy AS build
 WORKDIR /build
 COPY .mvn .mvn
 COPY mvnw pom.xml ./
 RUN chmod +x mvnw
 COPY src src
-RUN ./mvnw -B -ntp -DskipTests package
+RUN --mount=type=secret,id=maven_username,env=MAVEN_USERNAME,required=true \
+    --mount=type=secret,id=maven_token,env=MAVEN_TOKEN,required=true \
+    : "${MAVEN_USERNAME:?MAVEN_USERNAME build secret is empty}" "${MAVEN_TOKEN:?MAVEN_TOKEN build secret is empty}" \
+    && ./mvnw -B -ntp -s .mvn/github-packages-settings.xml -DskipTests package
 
 FROM eclipse-temurin:21-jre-jammy
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \

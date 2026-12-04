@@ -1,6 +1,10 @@
 services:
   storage:
-    build: .
+    build:
+      context: .
+      secrets:
+        - maven_username
+        - maven_token
     image: vigo/storage:local
     restart: unless-stopped
     user: "10001:10001"
@@ -50,3 +54,8 @@ networks:
 volumes:
   storage_data:
     name: ${STORAGE_VOLUME_NAME:-vigo-storage-data}
+secrets:
+  maven_username:
+    environment: MAVEN_USERNAME
+  maven_token:
+    environment: MAVEN_TOKEN

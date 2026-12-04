@@ -83,9 +83,15 @@ jobs:
       - name: Build and push Docker image
         id: build_push
         uses: docker/build-push-action@v6
+        env:
+          MAVEN_USERNAME: ${{ secrets.MAVEN_USERNAME || vars.MAVEN_USERNAME }}
+          MAVEN_TOKEN: ${{ secrets.MAVEN_TOKEN }}
         with:
           context: .
           file: ./Dockerfile
+          secret-envs: |
+            maven_username=MAVEN_USERNAME
+            maven_token=MAVEN_TOKEN
           push: true
           tags: ${{ steps.resolve_tag.outputs.docker_tags }}
           cache-from: type=gha
