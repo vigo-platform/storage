@@ -1,10 +1,13 @@
-FROM eclipse-temurin:21-jdk-jammy AS build
+# syntax=docker/dockerfile:1
+FROM maven:3.9.6-eclipse-temurin-21 AS build
 WORKDIR /build
-COPY .mvn .mvn
-COPY mvnw pom.xml ./
-RUN chmod +x mvnw
-COPY src src
-RUN ./mvnw -B -ntp -DskipTests package
+COPY pom.xml ./
+RUN --mount=type=secret,id=maven_settings,target=/root/.m2/settings.xml,required=true \
+    mvn -B -ntp dependency:go-offline
+
+COPY src ./src
+RUN --mount=type=secret,id=maven_settings,target=/root/.m2/settings.xml,required=true \
+    mvn -B -ntp -DskipTests clean package
 
 FROM eclipse-temurin:21-jre-jammy
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
