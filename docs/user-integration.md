@@ -61,8 +61,41 @@ The response is a `FileMetadata` with `file_id`, `owner_user_id`, `visibility`,
 `checksum_sha256`, `created_at`, `updated_at`. **`public_url` is absent for a
 PRIVATE file** — the field is only populated for PUBLIC files.
 
-Store `file_id` in your business entity (for example the plan row). Do not store
-bytes.
+Store `file_id` in your business entity. Use it for all Storage RPCs.
+
+### Public profile images
+
+For an active PUBLIC file, `UploadFile` and `GetFileMetadata` return the same
+absolute `public_url` as `GetPublicUrl(file_id).url`. Pass this URL directly to
+the frontend. Storage appends `/public/{object_key}` to the bucket or CDN root.
+The key is the 32-character hex value persisted in `file_assets.object_key`.
+The UUID in `file_id` stays unchanged, including for existing uploads.
+
+For the path-style ParsPack bucket, configure the Storage container with
+
+```dotenv
+STORAGE_PUBLIC_BASE_URL=https://c780207.parspack.net/c780207
+```
+
+Omit the `/public` suffix. A missing or invalid HTTP(S) base causes PUBLIC
+uploads and URL lookups to fail with `FAILED_PRECONDITION`. PRIVATE files
+continue to use the existing download flow without this setting.
+
+The URL does not grant access. Allow anonymous `s3:GetObject` only on
+`arn:aws:s3:::c780207/public/*`. Keep bucket listing and writes restricted.
+Check for broader grants in the bucket policy, object ACLs and CDN rules.
+Never expose the filesystem backend's shared objects directory.
+
+Verify with existing objects and no credentials. Use the exact returned public
+URL and an unsigned URL for a known private object on the same bucket.
+
+```sh
+curl -sSI "$PUBLIC_URL"               # Expect 200
+curl -sSI "$UNSIGNED_PRIVATE_URL"     # Expect access denied
+curl -sSI "$STORAGE_PUBLIC_BASE_URL"  # Expect access denied for bucket listing
+```
+
+A denied bucket listing alone does not verify object permissions.
 
 ---
 
@@ -140,7 +173,7 @@ accident in production. Never use it outside a local machine.
 | `storage.grpc.dev-plaintext-enabled` | `STORAGE_GRPC_DEV_PLAINTEXT` | no (default `false`) | boolean | `false` |
 | `storage.presign-ttl` | `STORAGE_PRESIGN_TTL` | no (default `PT15M`) | ISO-8601 duration | `PT15M` |
 | `storage.presign-max-ttl` | `STORAGE_PRESIGN_MAX_TTL` | no (default `PT1H`) | ISO-8601 duration | `PT1H` |
-| `storage.public-base-url` | `STORAGE_PUBLIC_BASE_URL` | no | absolute URL prefix | `https://cdn.example.com` |
+| `storage.public-base-url` | `STORAGE_PUBLIC_BASE_URL` | for PUBLIC files | absolute bucket or CDN root | `https://cdn.example.com` |
 
 Secrets are file paths, not inline content. Never commit certificates or keys.
 

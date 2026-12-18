@@ -17,6 +17,12 @@ interface BlobStore {
     /** Value prefix separating public from private objects. Never trust a caller-provided prefix. */
     enum Visibility { PUBLIC, PRIVATE }
 
+    /** Shared by S3 operations and the public URL so both address the same object. */
+    static String objectKey(String key, Visibility visibility) {
+        if (key == null || !key.matches("[a-f0-9]{32}")) throw Api.fail(400, "VALIDATION_FAILED");
+        return (visibility == Visibility.PUBLIC ? "public/" : "private/") + key;
+    }
+
     Staged put(InputStream input) throws IOException;
 
     /** Promotes a validated staged object to permanent storage under the given visibility. */

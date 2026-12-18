@@ -58,7 +58,7 @@ class StorageGrpcContractTest {
         var blobs = new FileSystemBlobStore(storageRoot.resolve("root-" + UUID.randomUUID()).toString());
         service = new InternalFileService(new JdbcTemplate(dataSource),
                 new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
-                blobs, new FileValidator(), "", Duration.ofMinutes(15), Duration.ofHours(1));
+                blobs, new FileValidator(), "https://cdn.example.com/bucket/", Duration.ofMinutes(15), Duration.ofHours(1));
         String name = InProcessServerBuilder.generateName();
         server = InProcessServerBuilder.forName(name).directExecutor()
                 .addService(new StorageGrpcEndpoint(service)).build().start();
@@ -114,12 +114,19 @@ class StorageGrpcContractTest {
         var response = upload(FileVisibility.FILE_VISIBILITY_PUBLIC, FilePurpose.PROFILE_IMAGE,
                 "avatar.txt", "public image");
         assertThat(response.getFile().getVisibility()).isEqualTo(FileVisibility.FILE_VISIBILITY_PUBLIC);
-        assertThat(response.getFile().getPublicUrl()).isNotBlank();
+        String fileId = response.getFile().getFileId();
+        String key = new JdbcTemplate(dataSource).queryForObject(
+                "select object_key from file_assets where file_id=?", String.class, UUID.fromString(fileId));
+        String expected = "https://cdn.example.com/bucket/public/" + key;
+        assertThat(response.getFile().getPublicUrl()).isEqualTo(expected);
+        assertThat(client.getFileMetadata(GetFileMetadataRequest.newBuilder().setFileId(fileId).build())
+                .getFile().getPublicUrl()).isEqualTo(expected);
         assertThat(response.getFile().getOwnerUserId()).isEqualTo(OWNER);
 
         var again = client.getPublicUrl(GetPublicUrlRequest.newBuilder()
                 .setFileId(response.getFile().getFileId()).build());
-        assertThat(again.getUrl()).isEqualTo(response.getFile().getPublicUrl());
+        assertThat(again.getFileId()).isEqualTo(fileId);
+        assertThat(again.getUrl()).isEqualTo(expected);
 
         // A public file has no private capability.
         assertThatThrownBy(() -> client.createPrivateDownloadUrl(CreatePrivateDownloadUrlRequest.newBuilder()

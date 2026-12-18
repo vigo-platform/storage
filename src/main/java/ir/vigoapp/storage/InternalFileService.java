@@ -1,6 +1,7 @@
 package ir.vigoapp.storage;
 
 import java.io.*;
+import java.net.URI;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -47,7 +48,7 @@ class InternalFileService {
                         @Value("${storage.presign-ttl:PT15M}") Duration defaultTtl,
                         @Value("${storage.presign-max-ttl:PT1H}") Duration maxTtl) {
         this.db = db; this.tx = tx; this.blobs = blobs; this.validator = validator;
-        this.publicBaseUrl = publicBaseUrl == null ? "" : publicBaseUrl.replaceAll("/+$", "");
+        this.publicBaseUrl = publicBaseUrl == null ? "" : publicBaseUrl.strip().replaceAll("/+$", "");
         if (defaultTtl.isZero() || defaultTtl.isNegative()) throw new IllegalArgumentException("Presign TTL must be positive");
         if (maxTtl.compareTo(defaultTtl) < 0) throw new IllegalArgumentException("Max presign TTL must be at least the default");
         this.defaultTtl = defaultTtl; this.maxTtl = maxTtl;
@@ -65,7 +66,11 @@ class InternalFileService {
 
         BlobStore.Staged staged;
         StorageRequestLog.field("stage", "stage_upload");
-        try (input) { staged = blobs.put(input); }
+        try (input) {
+            // Reject a misconfigured PUBLIC upload before writing bytes or metadata.
+            if (visibility == Visibility.PUBLIC) requirePublicBaseUrl();
+            staged = blobs.put(input);
+        }
         boolean promoted = false;
         try {
             StorageRequestLog.field("stage", "validate_content");
@@ -109,17 +114,9 @@ class InternalFileService {
     }
 
     Stored metadata(UUID fileId) {
-        StorageRequestLog.field("stage", "read_metadata");
-        var rows = db.queryForList("""
-                select file_id,owner_user_id,visibility,purpose,status,original_filename,content_type,
-                       size_bytes,checksum_sha256,created_at,updated_at
-                from file_assets where file_id=? and status='ACTIVE'
-                """, fileId);
-        if (rows.isEmpty()) throw Api.fail(404, "NOT_FOUND");
-        var row = rows.getFirst();
-        recordMetadata(row);
+        var row = metadataRow(fileId);
         var visibility = Visibility.valueOf((String) row.get("visibility"));
-        String publicUrl = visibility == Visibility.PUBLIC ? publicUrl(fileId) : null;
+        String publicUrl = visibility == Visibility.PUBLIC ? publicUrlForKey((String) row.get("object_key")) : null;
         return new Stored((UUID) row.get("file_id"), ((Number) row.get("owner_user_id")).longValue(), visibility,
                 Purpose.valueOf((String) row.get("purpose")), (String) row.get("status"),
                 (String) row.get("original_filename"), (String) row.get("content_type"),
@@ -131,8 +128,26 @@ class InternalFileService {
     String publicUrl(UUID fileId) {
         var row = metadataRow(fileId);
         if (!Visibility.PUBLIC.name().equals(row.get("visibility"))) throw Api.fail(412, "NOT_PUBLIC");
-        String base = publicBaseUrl.isBlank() ? "" : publicBaseUrl;
-        return base + "/" + fileId;
+        return publicUrlForKey((String) row.get("object_key"));
+    }
+
+    private String publicUrlForKey(String key) {
+        return requirePublicBaseUrl() + "/" + BlobStore.objectKey(key, BlobStore.Visibility.PUBLIC);
+    }
+
+    private String requirePublicBaseUrl() {
+        URI base;
+        try {
+            base = URI.create(publicBaseUrl);
+        } catch (IllegalArgumentException ex) {
+            throw Api.fail(412, "PUBLIC_URL_UNAVAILABLE");
+        }
+        if (!("https".equalsIgnoreCase(base.getScheme()) || "http".equalsIgnoreCase(base.getScheme()))
+                || base.getHost() == null || base.getUserInfo() != null
+                || base.getQuery() != null || base.getFragment() != null) {
+            throw Api.fail(412, "PUBLIC_URL_UNAVAILABLE");
+        }
+        return publicBaseUrl;
     }
 
     /**

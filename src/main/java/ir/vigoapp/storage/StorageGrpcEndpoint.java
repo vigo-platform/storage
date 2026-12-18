@@ -148,6 +148,7 @@ public class StorageGrpcEndpoint extends StorageServiceGrpc.StorageServiceImplBa
             case "FORBIDDEN" -> "Not allowed for this file";
             case "VALIDATION_FAILED" -> "Invalid request";
             case "NOT_PUBLIC" -> "File is not public";
+            case "PUBLIC_URL_UNAVAILABLE" -> "Public URL base is missing or invalid";
             case "NOT_PRIVATE" -> "File is not private";
             case "PRESIGN_UNAVAILABLE" -> "Signed URLs are unavailable on this backend; use DownloadFile";
             case "FILE_TOO_LARGE" -> "File exceeds the size limit";

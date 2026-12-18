@@ -34,7 +34,7 @@ storage:
   # filesystem (default, development/tests) or s3 (ParsPack-compatible object storage).
   backend: ${STORAGE_BACKEND:filesystem}
   root: ${STORAGE_FS_ROOT:/var/lib/vigo/storage}
-  # Base for stable PUBLIC links; the caller joins the file id to this value.
+  # Bucket or CDN root. Storage appends /public/{object_key} for PUBLIC files.
   public-base-url: ${STORAGE_PUBLIC_BASE_URL:}
   # Lifetime of a temporary private-download capability.
   presign-ttl: ${STORAGE_PRESIGN_TTL:PT15M}

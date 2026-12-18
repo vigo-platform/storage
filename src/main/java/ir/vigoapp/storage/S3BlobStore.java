@@ -1,5 +1,7 @@
 package ir.vigoapp.storage;
 
+import static ir.vigoapp.storage.BlobStore.objectKey;
+
 import java.io.*;
 import java.net.URI;
 import java.nio.file.*;
@@ -37,8 +39,6 @@ import software.amazon.awssdk.services.s3.model.*;
 @ConditionalOnProperty(name = "storage.backend", havingValue = "s3")
 final class S3BlobStore implements BlobStore {
     static final long MAX_BYTES = 20L * 1024 * 1024;
-    private static final String PUBLIC_PREFIX = "public/";
-    private static final String PRIVATE_PREFIX = "private/";
 
     private final S3Client s3;
     private final S3Presigner presigner;
@@ -82,11 +82,6 @@ final class S3BlobStore implements BlobStore {
     }
 
     private static String keyOf(Staged staged) { return staged.key(); }
-
-    private String objectKey(String key, Visibility visibility) {
-        if (key == null || !key.matches("[a-f0-9]{32}")) throw Api.fail(400, "VALIDATION_FAILED");
-        return (visibility == Visibility.PUBLIC ? PUBLIC_PREFIX : PRIVATE_PREFIX) + key;
-    }
 
     public Staged put(InputStream input) throws IOException {
         String key = UUID.randomUUID().toString().replace("-", "");

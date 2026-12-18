@@ -22,6 +22,7 @@ import java.nio.file.Path;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -57,7 +58,7 @@ class StorageRequestLogTest {
     void start() throws Exception {
         var files = new InternalFileService(db, mock(TransactionTemplate.class),
                 new FileSystemBlobStore(root.toRealPath().toString()), new FileValidator(),
-                "", Duration.ofMinutes(10), Duration.ofHours(1));
+                "https://cdn.example.com", Duration.ofMinutes(10), Duration.ofHours(1));
         String name = InProcessServerBuilder.generateName();
         server = InProcessServerBuilder.forName(name).directExecutor()
                 .addService(ServerInterceptors.interceptForward(new StorageGrpcEndpoint(files),
@@ -79,10 +80,14 @@ class StorageRequestLogTest {
         ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "png", bytes);
         var image = ByteString.copyFrom(bytes.toByteArray());
         var now = Timestamp.from(Instant.now());
-        when(db.queryForList(anyString(), any(UUID.class))).thenAnswer(call -> List.of(Map.of(
-                "file_id", (UUID) call.getArgument(1), "owner_user_id", 42L, "visibility", "PUBLIC",
+        when(db.queryForList(anyString(), any(UUID.class))).thenAnswer(call -> {
+            var row = new HashMap<String, Object>(Map.of(
+                "object_key", "0123456789abcdef0123456789abcdef", "owner_user_id", 42L, "visibility", "PUBLIC",
                 "purpose", "PROFILE_IMAGE", "original_filename", "sensitive.png", "content_type", "image/png",
-                "size_bytes", image.size(), "checksum_sha256", "private-checksum", "created_at", now, "updated_at", now)));
+                "size_bytes", image.size(), "checksum_sha256", "private-checksum", "created_at", now, "updated_at", now));
+            row.put("file_id", call.getArgument(1));
+            return List.of(row);
+        });
         var headers = new Metadata();
         String traceId = "0123456789abcdef0123456789abcdef";
         headers.put(Metadata.Key.of("traceparent", Metadata.ASCII_STRING_MARSHALLER),
@@ -96,6 +101,8 @@ class StorageRequestLogTest {
         stream.onNext(UploadFileRequest.newBuilder().setChunk(image.substring(0, 8)).build());
         stream.onNext(UploadFileRequest.newBuilder().setChunk(image.substring(8)).build());
         stream.onCompleted();
+        verify(response).onNext(argThat(upload -> upload.getFile().getPublicUrl().equals(
+                "https://cdn.example.com/public/0123456789abcdef0123456789abcdef")));
         verify(response).onCompleted();
 
         var event = onlyResult(output);

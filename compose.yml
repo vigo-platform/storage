@@ -28,6 +28,7 @@ services:
       # Compose only forwards variables listed here, so an S3 setting in .env has no
       # effect until it also appears in this list.
       STORAGE_BACKEND: ${STORAGE_BACKEND:-filesystem}
+      STORAGE_PUBLIC_BASE_URL: ${STORAGE_PUBLIC_BASE_URL:-}
       STORAGE_S3_ENDPOINT: ${STORAGE_S3_ENDPOINT:-}
       STORAGE_S3_REGION: ${STORAGE_S3_REGION:-us-east-1}
       STORAGE_S3_BUCKET: ${STORAGE_S3_BUCKET:-}
