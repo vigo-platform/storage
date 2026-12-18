@@ -61,7 +61,9 @@ class ApiErrors {
     ResponseEntity<?> unsupported(Exception e) { return fault(Api.fail(415,"UNSUPPORTED_MEDIA_TYPE")); }
     @ExceptionHandler(Exception.class)
     ResponseEntity<?> unexpected(Exception e) {
-        org.slf4j.LoggerFactory.getLogger(ApiErrors.class).error("Storage request failed ({})",e.getClass().getSimpleName());
+        org.slf4j.LoggerFactory.getLogger(ApiErrors.class).atError()
+                .addKeyValue("event", "storage_request_failed").addKeyValue("result", "FAILURE")
+                .addKeyValue("reason", e.getClass().getSimpleName()).log("Storage request failed.");
         return fault(Api.fail(500,"INTERNAL_SERVER_ERROR"));
     }
 }

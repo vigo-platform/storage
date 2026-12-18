@@ -5,6 +5,8 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -22,6 +24,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @Service
 class InternalFileService {
+    private static final Logger log = LoggerFactory.getLogger(InternalFileService.class);
     static final long MAX_BYTES = 20L * 1024 * 1024;
 
     enum Visibility { PUBLIC, PRIVATE }
@@ -61,13 +64,19 @@ class InternalFileService {
         if (visibility == null || purpose == null) throw Api.fail(400, "VALIDATION_FAILED");
 
         BlobStore.Staged staged;
+        StorageRequestLog.field("stage", "stage_upload");
         try (input) { staged = blobs.put(input); }
         boolean promoted = false;
         try {
+            StorageRequestLog.field("stage", "validate_content");
             var valid = validator.validate(staged, originalFilename);
+            StorageRequestLog.field("content_type", valid.mime());
+            StorageRequestLog.field("stage", "promote_blob");
             blobs.promote(staged, BlobStore.Visibility.valueOf(visibility.name()));
             promoted = true;
             UUID id = UUID.randomUUID();
+            StorageRequestLog.field("file_id", id);
+            StorageRequestLog.field("stage", "insert_metadata");
             Instant now = Instant.now();
             tx.executeWithoutResult(s -> db.update("""
                     insert into file_assets(file_id,owner_user_id,visibility,purpose,status,object_key,
@@ -92,12 +101,15 @@ class InternalFileService {
                 blobs.discardStage(staged);
             }
         } catch (Exception cleanup) {
-            org.slf4j.LoggerFactory.getLogger(InternalFileService.class)
-                    .warn("File compensation deferred; reconciliation required ({})", cleanup.getClass().getSimpleName());
+            log.atWarn().addKeyValue("event", "file_compensation_deferred").addKeyValue("result", "FAILURE")
+                    .addKeyValue("storage_backend", blobs.backend()).addKeyValue("promoted", promoted)
+                    .addKeyValue("reason", cleanup.getClass().getSimpleName())
+                    .log("File compensation deferred. Reconciliation required.");
         }
     }
 
     Stored metadata(UUID fileId) {
+        StorageRequestLog.field("stage", "read_metadata");
         var rows = db.queryForList("""
                 select file_id,owner_user_id,visibility,purpose,status,original_filename,content_type,
                        size_bytes,checksum_sha256,created_at,updated_at
@@ -105,6 +117,7 @@ class InternalFileService {
                 """, fileId);
         if (rows.isEmpty()) throw Api.fail(404, "NOT_FOUND");
         var row = rows.getFirst();
+        recordMetadata(row);
         var visibility = Visibility.valueOf((String) row.get("visibility"));
         String publicUrl = visibility == Visibility.PUBLIC ? publicUrl(fileId) : null;
         return new Stored((UUID) row.get("file_id"), ((Number) row.get("owner_user_id")).longValue(), visibility,
@@ -132,6 +145,8 @@ class InternalFileService {
         if (visibility != Visibility.PRIVATE) throw Api.fail(412, "NOT_PRIVATE");
         Duration ttl = requested == null || requested.isZero() ? defaultTtl : requested;
         if (ttl.compareTo(maxTtl) > 0) ttl = maxTtl;
+        StorageRequestLog.field("ttl_seconds", ttl.toSeconds());
+        StorageRequestLog.field("stage", "presign_url");
         String key = (String) row.get("object_key");
         String url = blobs.presignedGet(key, BlobStore.Visibility.PRIVATE, ttl);
         if (url == null) {
@@ -147,6 +162,7 @@ class InternalFileService {
         var row = metadataRow(fileId);
         if (!Visibility.PRIVATE.name().equals(row.get("visibility"))) throw Api.fail(412, "NOT_PRIVATE");
         String key = (String) row.get("object_key");
+        StorageRequestLog.field("stage", "open_blob");
         if (!blobs.exists(key, BlobStore.Visibility.PRIVATE)) throw new IllegalStateException("Committed object missing");
         return blobs.open(key, BlobStore.Visibility.PRIVATE);
     }
@@ -155,9 +171,11 @@ class InternalFileService {
         var row = metadataRow(fileId);
         long owner = ((Number) row.get("owner_user_id")).longValue();
         if (owner != ownerUserId) throw Api.fail(403, "FORBIDDEN");
+        StorageRequestLog.field("stage", "mark_deleted");
         tx.executeWithoutResult(s -> db.update(
                 "update file_assets set status='DELETED',deleted_at=?,updated_at=? where file_id=?",
                 Timestamp.from(Instant.now()), Timestamp.from(Instant.now()), fileId));
+        StorageRequestLog.field("stage", "delete_blob");
         blobs.delete((String) row.get("object_key"), BlobStore.Visibility.valueOf((String) row.get("visibility")));
     }
 
@@ -178,9 +196,21 @@ class InternalFileService {
     }
 
     private Map<String, Object> metadataRow(UUID fileId) {
+        StorageRequestLog.field("stage", "read_metadata");
         var rows = db.queryForList(
                 "select * from file_assets where file_id=? and status='ACTIVE'", fileId);
         if (rows.isEmpty()) throw Api.fail(404, "NOT_FOUND");
-        return rows.getFirst();
+        var row = rows.getFirst();
+        recordMetadata(row);
+        return row;
+    }
+
+    private static void recordMetadata(Map<String, Object> row) {
+        StorageRequestLog.field("owner_user_id", row.get("owner_user_id"));
+        StorageRequestLog.field("purpose", row.get("purpose"));
+        StorageRequestLog.field("visibility", row.get("visibility"));
+        StorageRequestLog.field("size_bytes", row.get("size_bytes"));
+        StorageRequestLog.field("content_type", row.get("content_type"));
+        StorageRequestLog.field("stage", "check_file_access");
     }
 }

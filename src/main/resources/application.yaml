@@ -59,6 +59,13 @@ storage:
     private-key: ${STORAGE_GRPC_TLS_PRIVATE_KEY:}
     trust-certificate: ${STORAGE_GRPC_TLS_TRUST_CERTIFICATE:}
 management:
+  tracing:
+    sampling:
+      probability: 1.0
+  otlp:
+    metrics:
+      export:
+        enabled: false
   server:
     port: 9082
     address: ${MANAGEMENT_ADDRESS:127.0.0.1}
@@ -77,3 +84,7 @@ management:
   health:
     diskspace:
       path: ${STORAGE_FS_ROOT:/var/lib/vigo/storage}
+
+logging:
+  pattern:
+    correlation: "%correlationId"

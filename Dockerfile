@@ -16,6 +16,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
     && install -d -m 0755 /var/lib/vigo \
     && install -d -o 10001 -g 10001 -m 0700 /var/lib/vigo/storage /app \
     && chown 10001:10001 /var/lib/vigo
+LABEL logging="true"
+ENV LOGGING_VECTOR_MODE=docker
 WORKDIR /app
 COPY --from=build --chown=10001:10001 /build/target/storage-0.0.1-SNAPSHOT.jar app.jar
 USER 10001:10001

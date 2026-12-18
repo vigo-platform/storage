@@ -1,9 +1,12 @@
 package ir.vigoapp.storage;
 
 import io.grpc.*;
+import java.net.InetSocketAddress;
 import java.security.cert.X509Certificate;
 import java.util.Arrays;
 import javax.net.ssl.SSLSession;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Restricts the gRPC port to trusted backend callers.
@@ -14,6 +17,7 @@ import javax.net.ssl.SSLSession;
  * internal port can never be opened by accident.
  */
 final class CallerIdentityInterceptor implements ServerInterceptor {
+    private static final Logger log = LoggerFactory.getLogger(CallerIdentityInterceptor.class);
     private final String allowedUri;
     private final boolean developmentPlaintext;
 
@@ -35,11 +39,20 @@ final class CallerIdentityInterceptor implements ServerInterceptor {
             boolean allowed = sans != null && sans.stream()
                     .anyMatch(s -> Integer.valueOf(6).equals(s.get(0)) && allowedUri.equals(s.get(1)));
             if (!allowed) throw new SecurityException();
-            return next.startCall(call, headers);
         } catch (Exception e) {
+            var event = log.atWarn().addKeyValue("event", "grpc_access_denied").addKeyValue("result", "REJECTED")
+                    .addKeyValue("grpc_method", call.getMethodDescriptor().getFullMethodName())
+                    .addKeyValue("grpc_status", Status.Code.PERMISSION_DENIED)
+                    .addKeyValue("caller_service", "unverified").addKeyValue("transport", "mtls")
+                    .addKeyValue("reason", "trusted_service_identity_required");
+            if (call.getAttributes().get(Grpc.TRANSPORT_ATTR_REMOTE_ADDR) instanceof InetSocketAddress peer) {
+                event.addKeyValue("ip_address", peer.getHostString());
+            }
+            event.log("Storage gRPC request rejected by the service access policy.");
             call.close(Status.PERMISSION_DENIED.withDescription("Trusted service identity required"), new Metadata());
             return new ServerCall.Listener<>() { };
         }
+        return next.startCall(call, headers);
     }
 
     static boolean devPlaintext(org.springframework.core.env.Environment env) {

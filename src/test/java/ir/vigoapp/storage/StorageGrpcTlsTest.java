@@ -2,6 +2,7 @@ package ir.vigoapp.storage;
 
 import io.grpc.ManagedChannel;
 import io.grpc.Status;
+import io.micrometer.observation.ObservationRegistry;
 import io.grpc.netty.shaded.io.grpc.netty.GrpcSslContexts;
 import io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder;
 import ir.vigoapp.contracts.storage.v1.GetFileMetadataRequest;
@@ -87,7 +88,7 @@ class StorageGrpcTlsTest {
                 .withProperty("storage.grpc.private-key", path("server.key"))
                 .withProperty("storage.grpc.trust-certificate", path("ca.crt"))
                 .withProperty("storage.grpc.caller-identity", callerIdentity);
-        var lifecycle = new StorageGrpcLifecycle(new StorageGrpcEndpoint(null), env);
+        var lifecycle = new StorageGrpcLifecycle(new StorageGrpcEndpoint(null), env, ObservationRegistry.NOOP);
         lifecycle.start();
         return lifecycle;
     }
@@ -155,7 +156,7 @@ class StorageGrpcTlsTest {
                 .withProperty("storage.grpc.bind-address", "127.0.0.1")
                 .withProperty("storage.grpc.port", "0")
                 .withProperty("storage.grpc.dev-plaintext-enabled", "true");
-        var lifecycle = new StorageGrpcLifecycle(new StorageGrpcEndpoint(null), env);
+        var lifecycle = new StorageGrpcLifecycle(new StorageGrpcEndpoint(null), env, ObservationRegistry.NOOP);
         assertThatThrownBy(lifecycle::start).isInstanceOf(IllegalStateException.class);
         assertThat(lifecycle.isRunning()).isFalse();
     }

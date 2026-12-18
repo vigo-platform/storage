@@ -6,7 +6,6 @@ import ir.vigoapp.contracts.storage.v1.*;
 import java.io.*;
 import java.nio.file.*;
 import java.time.Duration;
-import java.util.Map;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -45,6 +44,7 @@ public class StorageGrpcEndpoint extends StorageServiceGrpc.StorageServiceImplBa
     public void createPrivateDownloadUrl(CreatePrivateDownloadUrlRequest request, StreamObserver<PrivateDownloadUrlResponse> response) {
         reply(response, () -> {
             var id = parse(request.getFileId());
+            StorageRequestLog.field("requested_ttl_seconds", request.getTtlSeconds());
             Duration ttl = request.getTtlSeconds() > 0 ? Duration.ofSeconds(request.getTtlSeconds()) : null;
             var result = files.privateDownloadUrl(id, ttl);
             return PrivateDownloadUrlResponse.newBuilder().setFileId(id.toString())
@@ -56,9 +56,13 @@ public class StorageGrpcEndpoint extends StorageServiceGrpc.StorageServiceImplBa
     public void downloadFile(DownloadFileRequest request, StreamObserver<DownloadFileResponse> response) {
         try (InputStream in = files.openPrivate(parse(request.getFileId()))) {
             byte[] buffer = new byte[16 * 1024];
+            long sent = 0;
+            StorageRequestLog.field("stage", "stream_download");
             int read;
             while ((read = in.read(buffer)) != -1) {
                 response.onNext(DownloadFileResponse.newBuilder().setChunk(com.google.protobuf.ByteString.copyFrom(buffer, 0, read)).build());
+                sent += read;
+                StorageRequestLog.field("bytes_sent", sent);
             }
             response.onCompleted();
         } catch (Exception e) {
@@ -69,6 +73,7 @@ public class StorageGrpcEndpoint extends StorageServiceGrpc.StorageServiceImplBa
     @Override
     public void deleteFile(DeleteFileRequest request, StreamObserver<DeleteFileResponse> response) {
         reply(response, () -> {
+            StorageRequestLog.field("requested_owner_user_id", request.getOwnerUserId());
             var id = parse(request.getFileId());
             files.delete(id, request.getOwnerUserId());
             return DeleteFileResponse.newBuilder().setFileId(id.toString()).setStatus(FileStatus.FILE_STATUS_DELETED).build();
@@ -93,8 +98,11 @@ public class StorageGrpcEndpoint extends StorageServiceGrpc.StorageServiceImplBa
     }
 
     static UUID parse(String value) {
+        StorageRequestLog.field("stage", "parse_file_id");
         try {
-            return UUID.fromString(value);
+            UUID id = UUID.fromString(value);
+            StorageRequestLog.field("file_id", id);
+            return id;
         } catch (RuntimeException e) {
             throw Api.fail(400, "VALIDATION_FAILED");
         }
@@ -114,6 +122,7 @@ public class StorageGrpcEndpoint extends StorageServiceGrpc.StorageServiceImplBa
 
     /** Maps internal failures to gRPC statuses without leaking storage internals. */
     static StatusRuntimeException map(Exception e) {
+        StorageRequestLog.failure(e);
         if (e instanceof Api.Fault fault) {
             var status = switch (fault.status) {
                 case 400 -> Status.INVALID_ARGUMENT;
@@ -130,8 +139,6 @@ public class StorageGrpcEndpoint extends StorageServiceGrpc.StorageServiceImplBa
         if (e instanceof IOException) {
             return Status.FAILED_PRECONDITION.withDescription("Storage backend unavailable").asRuntimeException();
         }
-        log.atError().addKeyValue("event", "storage_grpc_failure").addKeyValue("reason", e.getClass().getSimpleName())
-                .log("Storage gRPC call failed.");
         return Status.INTERNAL.withDescription("Storage operation failed").asRuntimeException();
     }
 
@@ -169,12 +176,17 @@ public class StorageGrpcEndpoint extends StorageServiceGrpc.StorageServiceImplBa
             if (finished) return;
             try {
                 if (metadata == null) {
+                    StorageRequestLog.field("stage", "upload_metadata");
                     if (!message.hasMetadata()) throw Api.fail(400, "VALIDATION_FAILED");
                     metadata = message.getMetadata();
+                    StorageRequestLog.field("owner_user_id", metadata.getOwnerUserId());
+                    StorageRequestLog.field("purpose", metadata.getPurpose().name());
+                    StorageRequestLog.field("visibility", metadata.getVisibility().name().replace("FILE_VISIBILITY_", ""));
                     if (metadata.getOriginalFilename().isBlank()) throw Api.fail(400, "VALIDATION_FAILED");
                     if (metadata.getOwnerUserId() <= 0) throw Api.fail(400, "VALIDATION_FAILED");
                     if (metadata.getVisibility() == FileVisibility.FILE_VISIBILITY_UNSPECIFIED) throw Api.fail(400, "VALIDATION_FAILED");
                     if (metadata.getPurpose() == FilePurpose.FILE_PURPOSE_UNSPECIFIED) throw Api.fail(400, "VALIDATION_FAILED");
+                    StorageRequestLog.field("stage", "receive_upload");
                     temp = Files.createTempFile("vigo-upload-", ".bin");
                     out = Files.newOutputStream(temp);
                     return;
@@ -182,6 +194,7 @@ public class StorageGrpcEndpoint extends StorageServiceGrpc.StorageServiceImplBa
                 if (message.hasMetadata()) throw Api.fail(400, "VALIDATION_FAILED");
                 var chunk = message.getChunk();
                 size += chunk.size();
+                StorageRequestLog.field("size_bytes", size);
                 if (size > InternalFileService.MAX_BYTES) throw Api.fail(413, "FILE_TOO_LARGE");
                 chunk.writeTo(out);
             } catch (Exception e) {
@@ -223,7 +236,26 @@ public class StorageGrpcEndpoint extends StorageServiceGrpc.StorageServiceImplBa
             }
         }
 
-        private void closeQuietly() { try { if (out != null) out.close(); } catch (IOException ignored) { } }
-        private void deleteQuietly() { try { if (temp != null) Files.deleteIfExists(temp); } catch (IOException ignored) { } }
+        private void closeQuietly() {
+            try {
+                if (out != null) out.close();
+            } catch (IOException e) {
+                cleanupWarning("close", e);
+            }
+        }
+
+        private void deleteQuietly() {
+            try {
+                if (temp != null) Files.deleteIfExists(temp);
+            } catch (IOException e) {
+                cleanupWarning("delete", e);
+            }
+        }
+
+        private void cleanupWarning(String stage, IOException e) {
+            log.atWarn().addKeyValue("event", "upload_cleanup_failed").addKeyValue("stage", stage)
+                    .addKeyValue("reason", e.getClass().getSimpleName()).addKeyValue("size_bytes", size)
+                    .log("Storage could not clean up the temporary upload.");
+        }
     }
 }
