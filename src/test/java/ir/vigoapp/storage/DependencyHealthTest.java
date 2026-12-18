@@ -1,15 +1,24 @@
 package ir.vigoapp.storage;
 
+import org.apache.kafka.clients.admin.AdminClient;
+import org.apache.kafka.clients.admin.DescribeClusterResult;
+import org.apache.kafka.common.KafkaFuture;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.HealthIndicator;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.core.env.MapPropertySource;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.*;
 
 /**
  * Readiness must follow the configured backend.
@@ -33,6 +42,42 @@ class DependencyHealthTest {
 
     private static boolean up(HealthIndicator indicator) {
         return indicator.health().getStatus().getCode().equals("UP");
+    }
+
+    // ── Kafka ────────────────────────────────────────────────────────────────
+
+    @Test
+    void kafkaProbesCheckConnectivityAndRecoverWithoutClosingTheSharedClient() throws Exception {
+        AdminClient client = mock(AdminClient.class);
+        DescribeClusterResult cluster = mock(DescribeClusterResult.class);
+        @SuppressWarnings("unchecked") KafkaFuture<String> clusterId = mock(KafkaFuture.class);
+        when(client.describeCluster()).thenReturn(cluster);
+        when(cluster.clusterId()).thenReturn(clusterId);
+        when(clusterId.get(4, TimeUnit.SECONDS))
+                .thenReturn("cluster-id")
+                .thenThrow(new TimeoutException())
+                .thenReturn("cluster-id");
+
+        try (var factory = mockStatic(AdminClient.class)) {
+            factory.when(() -> AdminClient.create(anyMap())).thenReturn(client);
+            try (var context = new AnnotationConfigApplicationContext()) {
+                context.getEnvironment().getPropertySources().addFirst(new MapPropertySource(
+                        "test", Map.of("spring.kafka.bootstrap-servers", "localhost:9092")));
+                context.registerBean(BlobStore.class, () -> mock(BlobStore.class));
+                context.register(DependencyHealth.class);
+                context.refresh();
+                HealthIndicator indicator = context.getBean("kafkaHealthIndicator", HealthIndicator.class);
+
+                factory.verifyNoInteractions();
+                assertThat(up(indicator)).isTrue();
+                assertThat(up(indicator)).isFalse();
+                assertThat(up(indicator)).isTrue();
+                factory.verify(() -> AdminClient.create(anyMap()), times(1));
+                verify(client, times(3)).describeCluster();
+                verify(client, never()).close();
+            }
+            verify(client, times(1)).close();
+        }
     }
 
     // ── Filesystem ───────────────────────────────────────────────────────────
