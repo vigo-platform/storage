@@ -2,6 +2,7 @@ package ir.vigoapp.storage;
 
 import java.io.*;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
@@ -69,7 +70,8 @@ class InternalFileService {
         try (input) {
             // Reject a misconfigured PUBLIC upload before writing bytes or metadata.
             if (visibility == Visibility.PUBLIC) requirePublicBaseUrl();
-            staged = blobs.put(input);
+            String storedName = FileValidator.sanitize(originalFilename);
+            staged = blobs.put(input, storedName);
         }
         boolean promoted = false;
         try {
@@ -77,7 +79,7 @@ class InternalFileService {
             var valid = validator.validate(staged, originalFilename);
             StorageRequestLog.field("content_type", valid.mime());
             StorageRequestLog.field("stage", "promote_blob");
-            blobs.promote(staged, BlobStore.Visibility.valueOf(visibility.name()));
+            blobs.promote(staged, BlobStore.Visibility.valueOf(visibility.name()), valid.mime());
             promoted = true;
             UUID id = UUID.randomUUID();
             StorageRequestLog.field("file_id", id);
@@ -91,17 +93,18 @@ class InternalFileService {
                     valid.name(), valid.mime(), staged.size(), staged.sha256(), Timestamp.from(now), Timestamp.from(now)));
             return metadata(id);
         } catch (IOException | RuntimeException e) {
-            compensate(staged, promoted);
+            compensate(staged, visibility, promoted);
             throw e;
         }
     }
 
-    private void compensate(BlobStore.Staged staged, boolean promoted) {
+    private void compensate(BlobStore.Staged staged, Visibility visibility, boolean promoted) {
         try {
             if (promoted) {
                 Boolean referenced = tx.execute(s -> db.queryForObject(
                         "select exists(select 1 from file_assets where object_key=?)", Boolean.class, staged.key()));
-                if (Boolean.FALSE.equals(referenced)) blobs.discardUnreferenced(staged);
+                if (Boolean.FALSE.equals(referenced))
+                    blobs.discardUnreferenced(staged, BlobStore.Visibility.valueOf(visibility.name()));
             } else {
                 blobs.discardStage(staged);
             }
@@ -132,7 +135,23 @@ class InternalFileService {
     }
 
     private String publicUrlForKey(String key) {
-        return requirePublicBaseUrl() + "/" + BlobStore.objectKey(key, BlobStore.Visibility.PUBLIC);
+        return requirePublicBaseUrl() + "/" + encodePath(BlobStore.objectKey(key, BlobStore.Visibility.PUBLIC));
+    }
+
+    /** Percent-encodes user-visible path segments without touching '/' separators. */
+    private static String encodePath(String path) {
+        StringBuilder encoded = new StringBuilder(path.length());
+        for (byte raw : path.getBytes(StandardCharsets.UTF_8)) {
+            int b = raw & 0xff;
+            if ((b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
+                    || b == '-' || b == '.' || b == '_' || b == '~' || b == '/') {
+                encoded.append((char) b);
+            } else {
+                encoded.append('%').append(Character.toUpperCase(Character.forDigit((b >>> 4) & 0xf, 16)))
+                        .append(Character.toUpperCase(Character.forDigit(b & 0xf, 16)));
+            }
+        }
+        return encoded.toString();
     }
 
     private String requirePublicBaseUrl() {

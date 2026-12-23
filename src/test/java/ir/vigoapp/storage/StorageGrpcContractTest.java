@@ -40,6 +40,7 @@ class StorageGrpcContractTest {
     ManagedChannel channel;
     StorageServiceGrpc.StorageServiceBlockingStub client;
     StorageServiceGrpc.StorageServiceStub asyncClient;
+    FileSystemBlobStore blobs;
     static final long OWNER = 42L;
 
     @BeforeAll
@@ -55,7 +56,7 @@ class StorageGrpcContractTest {
     @BeforeEach
     void wire() throws Exception {
         new JdbcTemplate(dataSource).update("delete from file_asset_grants; delete from file_assets");
-        var blobs = new FileSystemBlobStore(storageRoot.resolve("root-" + UUID.randomUUID()).toString());
+        blobs = new FileSystemBlobStore(storageRoot.resolve("root-" + UUID.randomUUID()).toString());
         service = new InternalFileService(new JdbcTemplate(dataSource),
                 new TransactionTemplate(new DataSourceTransactionManager(dataSource)),
                 blobs, new FileValidator(), "https://cdn.example.com/bucket/", Duration.ofMinutes(15), Duration.ofHours(1));
@@ -250,6 +251,44 @@ class StorageGrpcContractTest {
         assertThatThrownBy(() -> client.getFileMetadata(GetFileMetadataRequest.newBuilder().setFileId(fileId).build()))
                 .isInstanceOfSatisfying(io.grpc.StatusRuntimeException.class,
                         e -> assertThat(e.getStatus().getCode()).isEqualTo(Status.Code.NOT_FOUND));
+    }
+
+    @Test
+    void storedObjectKeepsExactOriginalFilenameAndExtension() throws Exception {
+        var response = upload(FileVisibility.FILE_VISIBILITY_PRIVATE, FilePurpose.ATHLETE_PROGRAM,
+                "برنامه تمرین ۱.txt", "هفته اول");
+        String key = new JdbcTemplate(dataSource).queryForObject(
+                "select object_key from file_assets where file_id=?", String.class, UUID.fromString(response.getFile().getFileId()));
+        assertThat(key).matches("[a-f0-9]{32}/برنامه تمرین ۱\\.txt");
+        assertThat(response.getFile().getOriginalFilename()).isEqualTo("برنامه تمرین ۱.txt");
+        assertThat(blobs.exists(key, BlobStore.Visibility.PRIVATE)).isTrue();
+        assertThat(blobs.size(key, BlobStore.Visibility.PRIVATE)).isEqualTo("هفته اول".getBytes(StandardCharsets.UTF_8).length);
+        try (var in = blobs.open(key, BlobStore.Visibility.PRIVATE)) {
+            assertThat(new String(in.readAllBytes(), StandardCharsets.UTF_8)).isEqualTo("هفته اول");
+        }
+    }
+
+    @Test
+    void duplicateFilenamesGetDistinctStoredObjectsAndLongNamesFitMetadata() throws Exception {
+        var first = upload(FileVisibility.FILE_VISIBILITY_PRIVATE, FilePurpose.ATHLETE_PROGRAM, "plan.txt", "first");
+        var second = upload(FileVisibility.FILE_VISIBILITY_PRIVATE, FilePurpose.ATHLETE_PROGRAM, "plan.txt", "second");
+        String firstKey = new JdbcTemplate(dataSource).queryForObject(
+                "select object_key from file_assets where file_id=?", String.class, UUID.fromString(first.getFile().getFileId()));
+        String secondKey = new JdbcTemplate(dataSource).queryForObject(
+                "select object_key from file_assets where file_id=?", String.class, UUID.fromString(second.getFile().getFileId()));
+        assertThat(firstKey).matches("[a-f0-9]{32}/plan\\.txt");
+        assertThat(secondKey).matches("[a-f0-9]{32}/plan\\.txt");
+        assertThat(firstKey).isNotEqualTo(secondKey);
+        assertThat(blobs.exists(firstKey, BlobStore.Visibility.PRIVATE)).isTrue();
+        assertThat(blobs.exists(secondKey, BlobStore.Visibility.PRIVATE)).isTrue();
+
+        // New keys can exceed the legacy 80-character object_key column.
+        String longName = "a".repeat(120) + ".txt";
+        var longUpload = upload(FileVisibility.FILE_VISIBILITY_PRIVATE, FilePurpose.INTERNAL_DOCUMENT, longName, "long");
+        String longKey = new JdbcTemplate(dataSource).queryForObject(
+                "select object_key from file_assets where file_id=?", String.class, UUID.fromString(longUpload.getFile().getFileId()));
+        assertThat(longKey).matches("[a-f0-9]{32}/" + longName);
+        assertThat(blobs.exists(longKey, BlobStore.Visibility.PRIVATE)).isTrue();
     }
 
     @Test

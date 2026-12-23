@@ -83,9 +83,26 @@ final class S3BlobStore implements BlobStore {
 
     private static String keyOf(Staged staged) { return staged.key(); }
 
+    private Path stagedPath(Staged staged) throws IOException {
+        String token = BlobStore.stageToken(staged.key());
+        Path expected = stageDir.resolve(token).normalize();
+        if (staged.path() == null || !staged.path().toAbsolutePath().normalize().equals(expected))
+            throw new IOException("Foreign stage");
+        return expected;
+    }
+
     public Staged put(InputStream input) throws IOException {
-        String key = UUID.randomUUID().toString().replace("-", "");
-        Path path = stageDir.resolve(key);
+        return putWithKey(input, BlobStore.newToken());
+    }
+
+    public Staged put(InputStream input, String filename) throws IOException {
+        if (!BlobStore.isValidFilename(filename)) throw Api.fail(400, "VALIDATION_FAILED");
+        return putWithKey(input, BlobStore.newToken() + "/" + filename);
+    }
+
+    private Staged putWithKey(InputStream input, String key) throws IOException {
+        String token = BlobStore.stageToken(key);
+        Path path = stageDir.resolve(token);
         long size = 0; MessageDigest digest;
         try { digest = MessageDigest.getInstance("SHA-256"); } catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }
         try (OutputStream out = Files.newOutputStream(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
@@ -100,24 +117,34 @@ final class S3BlobStore implements BlobStore {
     }
 
     public void promote(Staged staged, Visibility visibility) throws IOException {
-        if (!Files.isRegularFile(staged.path())) throw new IOException("Missing staged object");
+        promote(staged, visibility, "application/octet-stream");
+    }
+
+    public void promote(Staged staged, Visibility visibility, String contentType) throws IOException {
+        Path source = stagedPath(staged);
+        if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Missing staged object");
         String key = objectKey(keyOf(staged), visibility);
+        String mime = contentType == null || contentType.isBlank() ? "application/octet-stream" : contentType;
         try {
             s3.putObject(PutObjectRequest.builder().bucket(bucket).key(key)
-                            .contentLength(staged.size()).contentType("application/octet-stream")
+                            .contentLength(staged.size()).contentType(mime)
                             .metadata(Map.of("sha256", staged.sha256())).build(),
-                    RequestBody.fromFile(staged.path()));
+                    RequestBody.fromFile(source));
         } catch (S3Exception e) {
             throw new IOException("Object storage rejected the upload", e);
         }
-        Files.deleteIfExists(staged.path());
+        Files.deleteIfExists(source);
     }
 
-    public void discardStage(Staged staged) throws IOException { Files.deleteIfExists(staged.path()); }
+    public void discardStage(Staged staged) throws IOException { Files.deleteIfExists(stagedPath(staged)); }
 
     public void discardUnreferenced(Staged staged) throws IOException {
-        deleteQuietly(objectKey(keyOf(staged), Visibility.PRIVATE));
-        Files.deleteIfExists(staged.path());
+        discardUnreferenced(staged, Visibility.PRIVATE);
+    }
+
+    public void discardUnreferenced(Staged staged, Visibility visibility) throws IOException {
+        deleteQuietly(objectKey(keyOf(staged), visibility));
+        Files.deleteIfExists(stagedPath(staged));
     }
 
     public InputStream open(String key, Visibility visibility) throws IOException {

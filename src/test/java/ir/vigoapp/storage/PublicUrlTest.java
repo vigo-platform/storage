@@ -24,8 +24,12 @@ class PublicUrlTest {
     private final BlobStore blobs = mock(BlobStore.class);
 
     private InternalFileService service(String base, String visibility) {
+        return service(base, visibility, KEY);
+    }
+
+    private InternalFileService service(String base, String visibility, String key) {
         when(db.queryForList(anyString(), eq(id))).thenReturn(List.of(Map.of(
-                "visibility", visibility, "object_key", KEY)));
+                "visibility", visibility, "object_key", key)));
         return new InternalFileService(db, mock(TransactionTemplate.class), blobs, new FileValidator(), base,
                 Duration.ofMinutes(15), Duration.ofHours(1));
     }
@@ -38,6 +42,19 @@ class PublicUrlTest {
                 GetPublicUrlRequest.newBuilder().setFileId(id.toString()).build(), response);
         verify(response).onNext(PublicUrlResponse.newBuilder().setFileId(id.toString())
                 .setUrl("https://cdn.example.com/bucket/public/" + KEY).build());
+        verify(response).onCompleted();
+    }
+
+    @Test
+    void publicUrlKeepsFilenameAndExtensionFromKey() {
+        String key = KEY + "/برنامه تمرین.pdf";
+        var files = service("https://cdn.example.com/bucket", "PUBLIC", key);
+        StreamObserver<PublicUrlResponse> response = mock();
+        new StorageGrpcEndpoint(files).getPublicUrl(
+                GetPublicUrlRequest.newBuilder().setFileId(id.toString()).build(), response);
+        verify(response).onNext(PublicUrlResponse.newBuilder().setFileId(id.toString())
+                .setUrl("https://cdn.example.com/bucket/public/" + KEY
+                        + "/%D8%A8%D8%B1%D9%86%D8%A7%D9%85%D9%87%20%D8%AA%D9%85%D8%B1%DB%8C%D9%86.pdf").build());
         verify(response).onCompleted();
     }
 

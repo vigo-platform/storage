@@ -68,7 +68,9 @@ Store `file_id` in your business entity. Use it for all Storage RPCs.
 For an active PUBLIC file, `UploadFile` and `GetFileMetadata` return the same
 absolute `public_url` as `GetPublicUrl(file_id).url`. Pass this URL directly to
 the frontend. Storage appends `/public/{object_key}` to the bucket or CDN root.
-The key is the 32-character hex value persisted in `file_assets.object_key`.
+New keys have the form `<32-char-hex-token>/<original_filename>` so the stored
+object and public URL keep the user's filename and extension (path segments are
+percent-encoded in URLs). Legacy 32-character hex keys remain readable.
 The UUID in `file_id` stays unchanged, including for existing uploads.
 
 For the path-style ParsPack bucket, configure the Storage container with

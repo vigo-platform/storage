@@ -62,7 +62,9 @@ level: public bytes are served by this service, private bytes only through a
 short-lived presigned URL issued after an authorization check. The endpoint must
 be HTTPS unless the JVM flag `storage.s3.allow-http` is set for a local test double.
 
-Switching backends does not migrate existing objects; keys written by the
+New objects are written under a random token directory with the sanitized
+original filename and extension, e.g. `public/<token>/plan.pdf`; legacy bare
+hex keys stay readable. Switching backends does not migrate existing objects; keys written by the
 filesystem backend stay unreadable by the S3 backend.
 
 ## Assets: public and private documents

@@ -40,8 +40,13 @@ final class FileValidator {
     static String sanitize(String original) {
         if(original==null||original.isBlank())throw Api.fail(400,"VALIDATION_FAILED");
         String name=original.replace('\\','/'); name=name.substring(name.lastIndexOf('/')+1);
-        name=name.replaceAll("[\\p{Cntrl}\\p{Cf}\";]","_");
-        if(name.isBlank()||name.length()>255)throw Api.fail(400,"VALIDATION_FAILED"); return name;
+        name=name.replaceAll("[\\p{Cntrl}\\p{Cf}\";<>:|?*]","_");
+        // Windows strips/rejects trailing dots and spaces; replace rather than silently lose the extension.
+        while(!name.isEmpty()&&(name.endsWith(".")||name.endsWith(" ")))name=name.substring(0,name.length()-1)+"_";
+        String base=name; int dot=base.indexOf('.'); if(dot>=0)base=base.substring(0,dot);
+        if(base.matches("(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])"))name="_"+name;
+        if(name.isBlank()||name.length()>255||!BlobStore.isValidFilename(name))throw Api.fail(400,"VALIDATION_FAILED");
+        return name;
     }
     private static void text(Path path) throws IOException {
         CharsetDecoder decoder=StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT);

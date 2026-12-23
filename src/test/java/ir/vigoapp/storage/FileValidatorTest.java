@@ -62,6 +62,9 @@ class FileValidatorTest {
     @Test void unsupportedExtensionIs415AndFilenameIsSanitized()throws Exception{
         assertThatThrownBy(()->validate("run.exe",new byte[]{1})).isInstanceOfSatisfying(Api.Fault.class,e->assertThat(e.status).isEqualTo(415));
         assertThat(validate("../../evil\r\n\".txt","safe".getBytes()).name()).isEqualTo("evil___.txt");
+        assertThat(validate("برنامه تمرین ۱.txt","برنامه".getBytes(StandardCharsets.UTF_8)).name())
+                .isEqualTo("برنامه تمرین ۱.txt");
+        assertThat(validate("bad?name.txt","safe".getBytes()).name()).isEqualTo("bad_name.txt");
     }
     static Map<String,byte[]> office(String ext){
         var entries=new LinkedHashMap<String,byte[]>();String main=ext.equals("docx")?"word/document.xml":"xl/workbook.xml";
